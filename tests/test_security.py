@@ -227,6 +227,12 @@ class CraftedImageTest(unittest.TestCase):
         # BitsPerSample with 2**31 values: used to build a 2 GB format string.
         self.assert_fails_fast(tiff_with_entries([(258, 3, 0x7FFFFFFF, struct.pack("<I", 8))]))
 
+    def test_value_count_is_capped(self):
+        # 70000 one-byte values fit into a small file, so the size check alone
+        # let tiff_tags unpack them; the count alone must fail fast.
+        self.assert_fails_fast(tiff_with_entries([(258, 1, 70000, struct.pack("<I", 26))],
+                                                 b"\0" * 70000), tool.tiff_tags)
+
     def test_repeated_strips_cannot_inflate(self):
         # 2000 strips all pointing at the same 1 KB: no more than the image needs is read.
         blob = b"\0" * 1024
@@ -299,6 +305,28 @@ class DeviceTextTest(unittest.TestCase):
         self.assertEqual(tool.clean("evil‮txt.pdf"), "evil?txt.pdf")  # bidi override
         self.assertEqual(tool.clean("one\ntwo three"), "one?two?three")
         self.assertEqual(tool.clean("Brother ADS-1700W · Büro"), "Brother ADS-1700W · Büro")
+
+    def test_sane_info_with_control_characters(self):
+        # --info on a SANE scanner prints what scanimage -A reported: option
+        # names, values and defaults come from the device and must be cleaned.
+        caps = {"duplex": True, "has_adf": True, "resolutions": [300],
+                "max_size": (8500, 15500),
+                "sane": {"source": {"adf": "ADF\x1b[31mFront", "duplex": None},
+                         "mode": {"color": ["--mode", "Colo\u009br"]},
+                         "geometry": (215.9, 297.0), "crop": None, "skew": None,
+                         "options": {"mode": {"values": ["Gray", "Colo\u009br"], "range": None,
+                                              "unit": "", "default": "Colo\u009br",
+                                              "active": True, "bool": False}}}}
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            tool.print_sane_info({"name": "airscan:w0:M", "manufacturer": "WSD",
+                                  "model": "M", "type": "T"}, caps)
+        text = out.getvalue()
+        self.assertNotIn("\x1b", text)
+        self.assertNotIn("\u009b", text)
+        self.assertIn("ADF?[31mFront", text)
+        self.assertIn("color: Colo?r", text)
+        self.assertIn("Gray|Colo?r [Colo?r]", text)
 
     def test_model_name_with_controls_is_cleaned(self):
         with FakeScanner(model="ES-580W\u009b2J‮") as fake:
@@ -385,6 +413,22 @@ class FileWriteTest(unittest.TestCase):
                 tool.write_file(os.path.join(self.d, "a.pdf"), b"%PDF")
         with open(os.path.join(self.d, "a.pdf"), "rb") as f:
             self.assertEqual(f.read(), b"%PDF")
+
+    def test_config_is_not_written_through_a_symlink(self):
+        # save_config used a predictable .tmp name next to the file.
+        victim = os.path.join(self.d, "victim")
+        with open(victim, "w") as f:
+            f.write("keep")
+        config = os.path.join(self.d, "config.ini")
+        os.symlink(victim, config + ".tmp")
+        tool.save_config({"resolution": 300}, path=config)
+        with open(victim) as f:
+            self.assertEqual(f.read(), "keep", "the planted .tmp was not followed")
+        with open(config) as f:
+            self.assertIn("resolution = 300", f.read())
+        self.assertTrue(os.path.islink(config + ".tmp"), "the planted link stays alone")
+        self.assertFalse([n for n in os.listdir(self.d) if n.startswith(".slim-scan-")],
+                         "no temporary files left")
 
 
 class CommandLineTest(unittest.TestCase):

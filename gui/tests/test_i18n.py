@@ -104,6 +104,19 @@ class LoaderTest(unittest.TestCase):
         self.assertIn("ignoring the translation", err.getvalue())
         self.assertEqual(t.gettext("Scan"), "Scan")
 
+    def test_comment_between_msgid_and_msgstr(self):
+        # A comment after msgid must not flush the entry, or the translation
+        # after it would be silently dropped (hand-edited catalogs).
+        t = load('msgid ""\nmsgstr ""\n"Language: de\\n"\n'
+                 'msgid "Scan"\n# translator note\nmsgstr "Scannen"\n')
+        self.assertEqual(t.gettext("Scan"), "Scannen")
+        # A comment still separates two complete entries, and an untranslated
+        # entry stays in the catalog for the next update_po run.
+        entries = i18n.parse_po('msgid "A"\n# note\nmsgid "B"\nmsgstr "Bee"\n')
+        self.assertEqual([(e["msgid"], e["msgstr"]) for e in entries],
+                         [("A", []), ("B", ["Bee"])])
+        self.assertEqual(entries[0]["comments"], ["# note"])
+
 
 class CatalogTest(unittest.TestCase):
     """The shipped translations are complete and match the source code.

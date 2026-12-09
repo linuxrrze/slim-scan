@@ -68,6 +68,18 @@ class ChoicesTest(unittest.TestCase):
         self.assertEqual(c.resolutions, scanform.DEFAULT_RESOLUTIONS)
         self.assertEqual(c.lossless_state("color", False)[:2], (True, False))
 
+    def test_unknown_entries_offer_everything(self):
+        # A device naming only unknown colors or formats must not leave the
+        # color choice empty (it used to break the settings summary).
+        for caps in ({"colors": ["Mystic16"], "resolutions": [300], "duplex": True},
+                     {"formats": ["mystic"], "colors": [], "resolutions": [300],
+                      "duplex": False}):
+            with self.subTest(caps=caps):
+                c = scanform.Choices.from_capabilities(caps)
+                self.assertEqual(values(c.modes), ["color", "gray", "bw"])
+                self.assertEqual(values(c.sources),
+                                 ["duplex", "adf"] if caps["duplex"] else ["adf"])
+
     def test_lossless_state(self):
         c = scanform.Choices.from_capabilities(ES580W_CAPS)
         self.assertEqual(c.lossless_state("bw", False)[:2], (True, False))

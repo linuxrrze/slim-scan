@@ -343,8 +343,8 @@ WSD itself has no authentication: any device on your network can answer discover
   - only the image format that was requested
   - XML with a DTD is refused
 - **Crafted images:** TIFF and JPEG headers are checked against the actual data before anything is allocated.
-- **Clean output:** control characters, escape sequences and bidi overrides in device texts (model names, error messages) are replaced before they're shown.
-- **Safe file writing:** a new PDF is written to a temporary file next to the target and then linked into place. An existing file, or a symlink planted in a shared folder, is never written through. With `--force`, the target itself is replaced, never the file a symlink points to.
+- **Clean output:** control characters, escape sequences and bidi overrides in device texts (model names, error messages, SANE option texts) are replaced before they're shown.
+- **Safe file writing:** a new PDF and the config file are written to a temporary file next to the target and then moved or linked into place. An existing file, or a symlink planted in a shared folder, is never written through. With `--force`, the target itself is replaced, never the file a symlink points to.
 - **OCR:** the OCR tools get absolute file paths and validated language codes, without a shell.
 
 The desktop app shows device texts as plain text, never as markup. Its "open-file" action is reachable over D-Bus, so it only opens PDFs the app saved itself. `tests/test_security.py` covers these cases.

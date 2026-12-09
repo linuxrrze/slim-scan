@@ -803,6 +803,20 @@ class PageCorrectionTest(unittest.TestCase):
         with self.assertRaisesRegex(tool.ScanError, "unreadable"):
             tool.parse_tsv("a\tb\n1\t2\n")
 
+    def test_degenerate_line_box_is_dropped(self):
+        # A line row with a zero side would make the text layer divide by zero.
+        tsv = ("level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
+               "4\t1\t1\t1\t1\t0\t10\t18\t0\t44\t-1\t\n"
+               "5\t1\t1\t1\t1\t1\t10\t20\t30\t40\t96\tWort\n")
+        self.assertEqual(tool.parse_tsv(tsv),
+                         {1: [("Wort", 10, 20, 30, 40, (1, 1, 1), None)]})
+        tool.text_layer(tool.parse_tsv(tsv)[1], None)  # must not raise
+
+    def test_text_layer_with_broken_line_box(self):
+        # Regression: a zero-sized line box crashed the PDF write.
+        words = [("Wort", 10, 20, 30, 40, (1, 1, 1), (10, 18, 0, 44))]
+        self.assertIn("Tf", tool.text_layer(words, None))
+
     def test_auto_size_scan(self):
         data = sheet_scan()
         with tempfile.TemporaryDirectory() as d, \
@@ -888,6 +902,16 @@ class OrientationTest(unittest.TestCase):
         handwriting = make_jpeg(test_page(80, 120))  # no marker: "Too few characters"
         infos, _pdf = self.scan([handwriting], auto_rotate=True)
         self.assertEqual(infos[0]["rotate"], 0)
+
+    def test_malformed_confidence_is_no_rotation(self):
+        # Tesseract's output is parsed defensively: a confidence without digits
+        # must not crash the scan (float(".") used to raise).
+        script = os.path.join(self.dir.name, "tesseract-conf")
+        with open(script, "w") as f:
+            f.write(f"#!{sys.executable}\nprint('Rotate: 90')\n"
+                    "print('Orientation confidence: .')\n")
+        os.chmod(script, 0o755)
+        self.assertEqual(tool.detect_rotation(JPEG_GRAY, 300, tesseract=script), 0)
 
     def test_not_detected_unless_wanted(self):
         infos, _pdf = self.scan([with_comment(JPEG_GRAY, b"ROTATE=180")])
@@ -1369,6 +1393,21 @@ class OcrTest(unittest.TestCase):
         self.assertEqual(data.count(hex_text("eng-page ")), 2)
         self.assertEqual(data.count(hex_text("words")), 2)
         self.assertIn(b"3 Tr", data)
+
+    def test_broken_worker_fails_the_page(self):
+        # A non-ScanError in a worker (e.g. a full disk) fails the page instead
+        # of hanging the whole scan.
+        self.use_engines("tesseract")
+        events = []
+        ocr = tool.PageOcr(tool.shutil.which("tesseract"), "eng", 300,
+                           on_event=lambda event, n: events.append((event, n)), workers=1)
+        self.addCleanup(ocr.close)
+        with mock.patch.object(ocr, "_recognize", side_effect=RuntimeError("disk full")):
+            ocr.submit(1, JPEG_RGB)
+            words, error = ocr.results([1])
+        self.assertEqual(words, [[]])
+        self.assertIn("RuntimeError: disk full", error)
+        self.assertEqual(events[-1], ("ocr_failed", 1))
 
     def test_ocr_page_progress_with_tesseract(self):
         self.use_engines("tesseract")
@@ -1873,6 +1912,22 @@ class CheckModeTest(CliBase):
         self.assertNotIn("RetrieveImage", fake.actions())
         # table + exposure probe (2 settings x 5 values) + the exact settings
         self.assertEqual(fake.actions().count("ValidateScanTicket"), 50 + 10 + 1)
+
+    def test_check_bounds_a_hostile_resolution_list(self):
+        # A device reporting thousands of resolutions must not make --check
+        # send thousands of tickets.
+        calls = []
+        with mock.patch.object(tool, "validate_ticket",
+                               lambda service, ticket: calls.append(ticket) or (True, "")):
+            out = io.StringIO()
+            with mock.patch("sys.stdout", out):
+                code = tool.run_check(None, caps(resolutions=list(range(100, 1100))),
+                                      args(source="adf", resolution=300))
+        self.assertEqual(code, 0)
+        # 2 sources x 2 offered combinations x the capped dpi values,
+        # the exposure probe and the exact settings.
+        self.assertLessEqual(len(calls),
+                             2 * 2 * tool.CHECK_MAX_DPI + 2 * len(tool.EXPOSURE_PROBE) + 1)
 
     def test_check_lists_optional_settings(self):
         with FakeScanner(description={"name": "Office scanner"},

@@ -25,6 +25,7 @@ import configparser
 import datetime
 import getpass
 import hashlib
+import io
 import os
 import http.client
 import math
@@ -1591,9 +1592,9 @@ def print_sane_info(device, caps):
             ("type", device.get("type") or "?"),
             ("feeder", ("yes, duplex" if caps["duplex"] else "yes, one-sided")
                        if caps["has_adf"] else "no"),
-            ("sources", f"one side: {sane['source']['adf'] or '-'}, "
-                        f"both sides: {sane['source']['duplex'] or '-'}"),
-            ("modes", ", ".join(f"{names[m]}: {' '.join(a[1:2]) or 'default'}"
+            ("sources", f"one side: {clean(sane['source']['adf'] or '-')}, "
+                        f"both sides: {clean(sane['source']['duplex'] or '-')}"),
+            ("modes", ", ".join(f"{names[m]}: {clean(' '.join(a[1:2])) or 'default'}"
                                 for m, a in sane["mode"].items()) or "?"),
             ("resolutions", ", ".join(map(str, caps["resolutions"])) or "?"),
             ("max size", fmt_size(caps["max_size"])),
@@ -1610,12 +1611,15 @@ def print_sane_info(device, caps):
             low, high, _step = option["range"]
             choices = f"{_num(low)}..{_num(high)}{option['unit']}"
         else:
-            choices = "|".join(option["values"] or []) or "(button or text)"
+            choices = "|".join(clean(v) for v in option["values"] or []) or "(button or text)"
         state = "" if option["active"] else " (inactive)"
-        print(f"  --{name} {choices} [{option['default']}]{state}")
+        print(f"  --{clean(name)} {choices} [{clean(option['default'])}]{state}")
 
 
 # --- Check mode --------------------------------------------------------------
+
+CHECK_MAX_DPI = 16  # resolutions --check validates per source (real ones: < 10)
+
 
 class ValidationUnsupported(Exception):
     pass
@@ -1665,6 +1669,8 @@ def run_check(service, caps, args):
     exposure settings, then the exact requested settings. Returns exit code."""
     sources = ["adf"] + (["duplex"] if caps["duplex"] else [])
     resolutions = caps["resolutions"] or [args.resolution]
+    if len(resolutions) > CHECK_MAX_DPI:  # a broken or hostile device must not
+        resolutions = resolutions[:CHECK_MAX_DPI]  # make --check send thousands of tickets
 
     print()
     print("Ticket validation (ValidateScanTicket, no paper is fed):")
@@ -1752,6 +1758,7 @@ def jpeg_info(data):
 
 REVERSE_BITS = bytes(int(f"{i:08b}"[::-1], 2) for i in range(256))
 TIFF_TYPES = {1: "B", 3: "H", 4: "I", 6: "b", 8: "h", 9: "i", 16: "Q"}
+TIFF_MAX_VALUES = 65536  # far beyond the strips a scanned page has
 
 
 def image_kind(data):
@@ -1781,6 +1788,8 @@ def tiff_tags(data):
             tag, typ, n = struct.unpack(order + "HHI", entry[:8])
             if typ not in TIFF_TYPES:
                 continue  # rationals, strings: not needed
+            if n > TIFF_MAX_VALUES:  # a crafted header must not make us
+                die("TIFF image data is out of range")  # unpack huge lists
             size = struct.calcsize(TIFF_TYPES[typ]) * n
             if size > len(data):
                 die("TIFF image data is out of range")
@@ -2472,7 +2481,7 @@ def detect_rotation(image, dpi, tesseract=None):
         except (OSError, subprocess.SubprocessError):
             return 0
     rotate = re.search(r"^Rotate:\s*(\d+)", result.stdout, re.M)
-    confidence = re.search(r"^Orientation confidence:\s*([\d.]+)", result.stdout, re.M)
+    confidence = re.search(r"^Orientation confidence:\s*(\d+(?:\.\d+)?)", result.stdout, re.M)
     if not rotate or not confidence or float(confidence.group(1)) < OSD_MIN_CONFIDENCE:
         return 0
     value = int(rotate.group(1))
@@ -2974,8 +2983,9 @@ def run_command(cmd):
         die(f"text recognition failed: {e}")
     lines = []
     assert proc.stdout is not None
-    for line in proc.stdout:
-        lines.append(line.rstrip("\n"))
+    with proc.stdout:  # the pipe must not outlive the command
+        for line in proc.stdout:
+            lines.append(line.rstrip("\n"))
     return proc.wait(), lines
 
 
@@ -3029,7 +3039,8 @@ def parse_tsv(text):
             continue
         key = (box[0], *box[5:])
         if fields[col["level"]] == "4":
-            line_boxes[key] = tuple(box[1:5])
+            if box[3] > 0 and box[4] > 0:  # like a word: the text layer
+                line_boxes[key] = tuple(box[1:5])  # divides by the box's size
             continue
         word = fields[col["text"]].strip()
         if word and box[3] > 0 and box[4] > 0:
@@ -3180,6 +3191,8 @@ class PageOcr:
                 words, error = self._recognize(job), None
             except ScanError as e:
                 words, error = [], str(e)
+            except Exception as e:  # e.g. the disk filled up: the page fails,
+                words, error = [], f"{type(e).__name__}: {e}"  # the scan goes on
             with self.cond:
                 if job["state"] != "running":  # cancelled or closed meanwhile
                     continue
@@ -3436,11 +3449,12 @@ def save_config(values, path=None, sections=None, scanners=None):
         for key, value in entries.items():
             parser.set(name, key, format_config_value(value))
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    tmp = f"{path}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(CONFIG_HEADER)
-        parser.write(f)
-    os.replace(tmp, path)
+    # write_file never writes through a planted symlink and names the
+    # temporary file unpredictably (concurrent saves cannot collide).
+    out = io.StringIO()
+    out.write(CONFIG_HEADER)
+    parser.write(out)
+    write_file(path, out.getvalue().encode("utf-8"), overwrite=True)
 
 
 def render_filename(template, now=None):

@@ -51,7 +51,11 @@ def parse_po(text, path="<po>"):
         if not line:
             continue
         if line.startswith("#"):
-            if entry is not None and entry["msgid"] is not None:
+            # A comment belongs to the entry it precedes. An entry that already
+            # has its msgstr is complete: the comment starts the next one. A
+            # comment between msgid and msgstr must not flush the entry, or the
+            # translation after it would be silently dropped.
+            if entry is not None and entry["msgid"] is not None and entry["msgstr"]:
                 finish()
                 entry = None
             entry = entry or new_entry()

@@ -9,6 +9,7 @@ import re
 import socket
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -509,6 +510,34 @@ class GtkTest(unittest.TestCase):
             self.assertEqual(window.page_count.get_text(), "4 pages")
             self.assertIsNotNone(window.tiles[0].picture.get_paintable(), "thumbnail decoded")
             window.close()
+
+    def test_progress_kept_on_a_corrected_page(self):
+        with FakeScanner(model="ES-580W", sheets=2) as fake:
+            _app, window, _out = self.start_app(fake)
+            window.set_progress(scanform.progress_text("page", 2))
+            window.on_progress("corrected", 2)  # used to blank the progress
+            self.assertEqual(window.progress.get_text(), "Scanned 2 pages")
+            window.close()
+
+    def test_close_and_quit_during_a_scan_wait_for_it(self):
+        with FakeScanner(model="ES-580W", sheets=2) as fake:
+            app, window, _out = self.start_app(fake)
+            # Quitting during a scan is deferred until the file is written.
+            window.cancel_event = threading.Event()
+            with mock.patch.object(app, "quit") as quit_app:
+                app.on_quit()
+                self.assertFalse(quit_app.called, "quitting waits for the scan")
+                window.cancel_event = None  # the scan ended
+                window.scan_ended()
+                self.assertTrue(quit_app.called, "quit after the scan ended")
+            # Closing the window without a tray works the same way.
+            window.cancel_event = threading.Event()
+            self.assertTrue(window._on_close(), "the window stays while scanning")
+            self.assertTrue(window.close_when_done)
+            self.assertTrue(window.cancel_event.is_set())
+            window.cancel_event = None
+            window.scan_ended()
+            self.assertTrue(window.closing, "the window closed after the scan")
 
     def test_text_recognition_shown_on_pages(self):
         with FakeScanner(model="ES-580W", sheets=2) as fake:

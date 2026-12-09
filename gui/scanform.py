@@ -188,6 +188,8 @@ class Choices:
 
         modes = [(v, label) for v, label in MODES
                  if offered(v) and (has_tiff if v == "bw" else (has_jpeg or has_tiff))]
+        if not modes:  # the device only names entries we don't know: offer
+            modes = list(MODES)  # everything, like before it answered
         sources = [(v, label) for v, label in SOURCES if v != "duplex" or caps.get("duplex")]
         if not has_tiff:
             lossless, hint = "off", _("Not offered by this scanner")
