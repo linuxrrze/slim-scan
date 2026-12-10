@@ -278,7 +278,7 @@ Measured with `--info` (firmware 13.SW19PB):
 
 `--check` lists everything the scanner reports, including manufacturer, firmware, serial, status, active conditions (e.g. an empty feeder), formats, color modes, resolutions, optical resolution and paper sizes. Values the tool can't use are marked `(unused)`.
 
-The validation table covers every source × mode × format (JPEG or lossless) × resolution the scanner reports. If the scanner reports brightness and contrast support, `--check` also probes which values (−1000, −500, 0, 500, 1000) it accepts. Finally it validates exactly the settings given on the command line, including `-m`, `--lossless`, `--brightness` and `--contrast`.
+The validation table covers every source × mode × format (JPEG or lossless) × resolution the scanner reports, up to 16 resolutions; a note says when the list was cut. If the scanner reports brightness and contrast support, `--check` also probes which values (−1000, −500, 0, 500, 1000) it accepts. Finally it validates exactly the settings given on the command line, including `-m`, `--lossless`, `--brightness` and `--contrast`.
 
 It also lists the optional WSD settings the scanner offers. Of these, the tool uses brightness and contrast:
 - content type (text/photo)
@@ -342,6 +342,7 @@ WSD itself has no authentication: any device on your network can answer discover
   - plausible image sizes only
   - only the image format that was requested
   - XML with a DTD is refused
+  - `--check` validates at most 16 resolutions per source
 - **Crafted images:** TIFF and JPEG headers are checked against the actual data before anything is allocated.
 - **Clean output:** control characters, escape sequences and bidi overrides in device texts (model names, error messages, SANE option texts) are replaced before they're shown.
 - **Safe file writing:** a new PDF and the config file are written to a temporary file next to the target and then moved or linked into place. An existing file, or a symlink planted in a shared folder, is never written through. With `--force`, the target itself is replaced, never the file a symlink points to.

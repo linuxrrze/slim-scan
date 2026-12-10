@@ -447,6 +447,16 @@ def progress_text(event, pages, total=0):
     return ""
 
 
+def closing_text(progress, quitting=False):
+    """The progress text after the window was closed (or the app quit) during
+    a scan: it waits for the scan to end."""
+    if quitting:
+        return (_("{progress} Quitting when the scan has ended.").format(progress=progress)
+                if progress else _("Quitting when the scan has ended…"))
+    return (_("{progress} Closing when the scan has ended.").format(progress=progress)
+            if progress else _("Closing when the scan has ended…"))
+
+
 def saved_text(pages, name, complete=True, blank=0):
     """The message after saving a scan; blank = blank pages removed."""
     if not complete:

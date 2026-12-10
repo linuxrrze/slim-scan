@@ -986,6 +986,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.adding = None      # while adding pages: the tiles shown before
         self.closing = False
         self.close_when_done = False  # close (or quit) once the running scan ends
+        self.progress_before_close = ""  # the progress text, without the closing note
+        self.reconnected = False  # the scanner was switched during the running scan
         self.quit_when_done = False
         self.review_open = False  # page corrections can be switched (review, before saving)
         self.scan_dpi = 300
@@ -1056,22 +1058,40 @@ class MainWindow(Adw.ApplicationWindow):
             self.set_visible(False)  # keep running in the status bar
             return True
         if self.cancel_event:
-            # The scan thread must finish first: quitting now would kill it and
-            # lose the scan. Cancel what can be cancelled, close when it is done.
-            self.close_when_done = True
-            if self.review:
-                self.finish_review(False)
-            else:
-                self.cancel_event.set()
+            self.close_after_scan(quit_app=False)
             return True
         self.closing = True
         return False
 
-    def scan_ended(self):
-        """A scan finished while the window was asked to close (or quit)."""
+    def close_after_scan(self, quit_app):
+        """The scan thread must finish first: closing now would kill it and
+        lose the scan. Cancel what can be cancelled, close when it is done."""
+        if not self.close_when_done:
+            self.progress_before_close = self.progress.get_text()
+        self.close_when_done = True
+        self.quit_when_done = self.quit_when_done or quit_app
+        if self.review:
+            self.finish_review(False)
+            self.progress_before_close = ""
+        elif self.cancel_button.get_sensitive():  # pages are still coming in
+            self.cancel_event.set()
+            self.progress_before_close = _("Cancelling after the current page…")
+        self.set_progress(self.progress_before_close)
+
+    def scan_ended(self, dialog=None):
+        """A scan finished while the window was asked to close (or quit).
+        dialog: an error shown at the end of the scan, read before closing."""
         if not self.close_when_done:
             return
         self.close_when_done = False
+        if dialog is not None:
+            if not self.is_visible():
+                self.present()  # the error needs the window (hidden in the tray)
+            dialog.connect("closed", lambda *_args: self.close_now())
+            return
+        self.close_now()
+
+    def close_now(self):
         if self.quit_when_done:
             self.quit_when_done = False
             self.app.on_quit()
@@ -1195,6 +1215,9 @@ class MainWindow(Adw.ApplicationWindow):
                 name=os.path.basename(self.document["path"])))
 
     def set_progress(self, text):
+        if self.close_when_done:  # the user asked to close: say why it waits
+            self.progress_before_close = text
+            text = scanform.closing_text(text, self.quit_when_done)
         self.progress.set_text(text)
         self.app.set_status(text or _("Ready"))
 
@@ -1235,7 +1258,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.actions["scan"].set_enabled(True)
         self.update_page_count()
         self.set_progress(scanform.progress_text("review", len(self.tiles)))
-        if not self.is_visible():
+        if not self.is_visible() and not self.close_when_done:
             self.present()  # the decision needs the window
 
     def finish_review(self, save):
@@ -1341,6 +1364,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.cancel_event = threading.Event()
         cancel = self.cancel_event
         self.clear_pages()
+        self.reconnected = False
         self.document = None  # a new document from now on
         self.scan_document = None if review else {}
         document = self.scan_document
@@ -1357,6 +1381,8 @@ class MainWindow(Adw.ApplicationWindow):
 
         def select_pages(images, infos):
             """Wait (in the scan thread) for the user's review decision."""
+            if cancel.is_set():  # closed or quit while scanning: no review
+                return None
             decided, result = threading.Event(), {"keep": None}
             in_main_thread(self.start_review, decided, result)
             while not decided.wait(0.2):
@@ -1425,6 +1451,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.cancel_event = threading.Event()
         cancel = self.cancel_event
         document = self.scan_document = self.document
+        self.reconnected = False
         self.adding = len(self.tiles)
         self.ocr_tiles = []  # the kept pages, once text recognition starts
         self.ocr_total = 0
@@ -1450,10 +1477,10 @@ class MainWindow(Adw.ApplicationWindow):
         name = os.path.basename(document["path"])
         self.document = None
         self.update_add_pages()
-        self.show_error(_("“{name}” was changed, moved or deleted since it was saved. Adding "
-                          "pages would write over that, so the PDF was left as it is. Scan "
-                          "the pages into a new document instead.").format(name=name),
-                        heading=_("Cannot add pages"))
+        return self.show_error(_("“{name}” was changed, moved or deleted since it was saved. "
+                                 "Adding pages would write over that, so the PDF was left as "
+                                 "it is. Scan the pages into a new document instead.").format(
+                                     name=name), heading=_("Cannot add pages"))
 
     def on_cancel(self, *_args):
         if self.review:
@@ -1466,7 +1493,9 @@ class MainWindow(Adw.ApplicationWindow):
         out, pages, complete, ocr_error = result
         adding, self.adding = self.adding is not None, None
         self.cancel_event = None
-        self.document = self.scan_document if self.scan_document else None
+        # Add Pages scans with the current scanner: not into a document of
+        # the scanner switched away from during this scan.
+        self.document = self.scan_document if self.scan_document and not self.reconnected else None
         self.set_busy(False)
         self.set_progress("")
         if not ocr_error:
@@ -1501,8 +1530,9 @@ class MainWindow(Adw.ApplicationWindow):
         self.last_toast = toast
         if not adding:
             self.new_file_name()
+        dialog = None
         if ocr_error:
-            self.show_error(_("{error}\n\nThe scan was saved without recognized text.").format(
+            dialog = self.show_error(_("{error}\n\nThe scan was saved without recognized text.").format(
                 error=ocr_error), heading=_("Text recognition failed"))
         if self.device is None:
             # The scan found the scanner although the last connection attempt
@@ -1512,7 +1542,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.app.open_file(out)
         if self.app.gui_config["notify"] and not (self.is_visible() and self.is_active()):
             self.app.notify_done(message, out)
-        self.scan_ended()
+        self.scan_ended(dialog)
 
     def remember_folder(self, folder):
         """Make the folder of the saved scan the default for the next scans and runs."""
@@ -1531,13 +1561,14 @@ class MainWindow(Adw.ApplicationWindow):
         self.review_bar.set_visible(False)
         self.set_busy(False)
         self.set_progress("")
+        dialog = None
         if adding is not None:  # the saved document stays as it was
             for tile in self.tiles[adding:]:
                 self.page_grid.remove(tile)
             del self.tiles[adding:]
             self.update_page_count()
             if isinstance(error, slim_scan.DocumentChanged):  # changed while scanning
-                self.document_changed()
+                dialog = self.document_changed()
             elif isinstance(error, slim_scan.ScanCancelled):
                 # self.document may be gone (the scanner was switched while
                 # scanning): the running scan's document has the path.
@@ -1546,20 +1577,21 @@ class MainWindow(Adw.ApplicationWindow):
                     _("Only blank pages; nothing was added to “{name}”") if "blank" in str(error)
                     else _("Scan cancelled; “{name}” was not changed")).format(name=name)))
             else:
-                self.show_error(str(error))
+                dialog = self.show_error(str(error))
         elif isinstance(error, slim_scan.ScanCancelled):
             self.clear_pages()
             self.toasts.add_toast(Adw.Toast(use_markup=False, title=_("Scan discarded")
                                             if "discarded" in str(error) or "removed" in str(error)
                                             else _("Scan cancelled")))
         else:
-            self.show_error(str(error))
-        self.scan_ended()
+            dialog = self.show_error(str(error))
+        self.scan_ended(dialog)
 
     def show_error(self, message, heading=None):
         dialog = Adw.AlertDialog(heading=heading or _("Scanning failed"), body=message)
         dialog.add_response("ok", _("OK"))
         dialog.present(self)
+        return dialog
 
     def apply_preferences(self, reconnect):
         cfg = self.app.config
@@ -1575,6 +1607,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.new_file_name()
         if reconnect:
             self.document = None  # Add Pages scans with the scanner it was saved from
+            self.reconnected = self.cancel_event is not None  # also the running scan's
             self.update_add_pages()
             self.connect_scanner()
 
@@ -1616,7 +1649,7 @@ class ScanSettingsDialog(Adw.Dialog):
     def _save_defaults(self, *_args):
         try:
             self.window.app.save_scanner_settings(self.window.settings.values())
-        except (ValueError, OSError) as e:
+        except (ValueError, OSError, slim_scan.ScanError) as e:
             self.window.show_error(_("Could not save the defaults: {error}").format(error=e))
             return
         self.toasts.add_toast(Adw.Toast(use_markup=False, title=_("Saved as defaults of “{name}”").format(
@@ -2117,7 +2150,7 @@ class PreferencesDialog(Adw.PreferencesDialog):
                                      "tray": tray},
                             scanners=self.profiles)
             scanform.set_autostart(tray and self.autostart_row.get_active())
-        except (ValueError, OSError) as e:
+        except (ValueError, OSError, slim_scan.ScanError) as e:
             self.window.show_error(_("Could not save the preferences: {error}").format(error=e))
             return
         app.set_tray(tray)
@@ -2290,12 +2323,7 @@ class ScanApp(Adw.Application):
         if self.window and self.window.cancel_event:
             # The scan thread must finish first (it writes the file): quit when
             # it is done, like closing the window does.
-            self.window.close_when_done = True
-            self.window.quit_when_done = True
-            if self.window.review:
-                self.window.finish_review(False)
-            else:
-                self.window.cancel_event.set()
+            self.window.close_after_scan(quit_app=True)
             return
         if self.window:
             width, height = self.window.get_default_size()

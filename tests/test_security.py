@@ -198,6 +198,26 @@ class LimitsTest(unittest.TestCase):
                 tool.scan_to_file(args(host=fake.host), os.path.join(d, "a.pdf"))
         self.assertIn("CancelJob", fake.actions())
 
+    def test_check_bounds_a_hostile_resolution_list(self):
+        # A device reporting thousands of resolutions must not make --check
+        # send thousands of tickets; the output says the list was cut.
+        caps = {"state": "Idle", "reasons": [], "formats": ["jfif"], "has_adf": True,
+                "has_platen": False, "duplex": True, "colors": ["Grayscale8", "RGB24"],
+                "resolutions": list(range(100, 1100)), "back_colors": [],
+                "back_resolutions": [], "min_size": None, "max_size": None}
+        calls = []
+        out = io.StringIO()
+        with mock.patch.object(tool, "validate_ticket",
+                               lambda service, ticket: calls.append(ticket) or (True, "")), \
+                mock.patch("sys.stdout", out):
+            code = tool.run_check(None, caps, args())
+        self.assertEqual(code, 0)
+        # 2 sources x 2 offered combinations x the capped dpi values,
+        # the exposure probe and the exact settings.
+        self.assertLessEqual(len(calls),
+                             2 * 2 * tool.CHECK_MAX_DPI + 2 * len(tool.EXPOSURE_PROBE) + 1)
+        self.assertIn(f"only the first {tool.CHECK_MAX_DPI} of 1000 resolutions", out.getvalue())
+
     def test_zero_resolution_from_device(self):
         """L3: used to crash with ZeroDivisionError after all pages were scanned."""
         with FakeScanner(final_dpi=0, sheets=1) as fake, tempfile.TemporaryDirectory() as d:
@@ -229,9 +249,22 @@ class CraftedImageTest(unittest.TestCase):
 
     def test_value_count_is_capped(self):
         # 70000 one-byte values fit into a small file, so the size check alone
-        # let tiff_tags unpack them; the count alone must fail fast.
-        self.assert_fails_fast(tiff_with_entries([(258, 1, 70000, struct.pack("<I", 26))],
-                                                 b"\0" * 70000), tool.tiff_tags)
+        # let tiff_tags unpack them. The entry is skipped; the image then lacks it.
+        data = tiff_with_entries([(258, 1, 70000, struct.pack("<I", 26))], b"\0" * 70000)
+        self.assertNotIn(258, tool.tiff_tags(data)[1])
+        self.assert_fails_fast(data)
+
+    def test_large_metadata_tag_is_ignored(self):
+        # 100 KB of XMP (tag 700, BYTE) in a valid page must not fail the scan.
+        tiff = make_tiff("Grayscale8")
+        ifd = int.from_bytes(tiff[4:8], "little")
+        count = int.from_bytes(tiff[ifd:ifd + 2], "little")
+        end = ifd + 2 + 12 * count
+        xmp_at = len(tiff) + 12  # after the IFD grows by one entry
+        data = bytearray(tiff[:ifd]) + struct.pack("<H", count + 1) + tiff[ifd + 2:end] \
+            + struct.pack("<HHII", 700, 1, 100000, xmp_at) + tiff[end:]
+        data = bytes(data) + b"x" * 100000
+        self.assertEqual(tool.tiff_image(data)["pixels"], tool.tiff_image(tiff)["pixels"])
 
     def test_repeated_strips_cannot_inflate(self):
         # 2000 strips all pointing at the same 1 KB: no more than the image needs is read.

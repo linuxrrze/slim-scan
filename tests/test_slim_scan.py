@@ -1913,22 +1913,6 @@ class CheckModeTest(CliBase):
         # table + exposure probe (2 settings x 5 values) + the exact settings
         self.assertEqual(fake.actions().count("ValidateScanTicket"), 50 + 10 + 1)
 
-    def test_check_bounds_a_hostile_resolution_list(self):
-        # A device reporting thousands of resolutions must not make --check
-        # send thousands of tickets.
-        calls = []
-        with mock.patch.object(tool, "validate_ticket",
-                               lambda service, ticket: calls.append(ticket) or (True, "")):
-            out = io.StringIO()
-            with mock.patch("sys.stdout", out):
-                code = tool.run_check(None, caps(resolutions=list(range(100, 1100))),
-                                      args(source="adf", resolution=300))
-        self.assertEqual(code, 0)
-        # 2 sources x 2 offered combinations x the capped dpi values,
-        # the exposure probe and the exact settings.
-        self.assertLessEqual(len(calls),
-                             2 * 2 * tool.CHECK_MAX_DPI + 2 * len(tool.EXPOSURE_PROBE) + 1)
-
     def test_check_lists_optional_settings(self):
         with FakeScanner(description={"name": "Office scanner"},
                          conditions=[("InputTrayEmpty", "ADF", "Informational")]) as fake:

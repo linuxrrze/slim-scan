@@ -325,6 +325,12 @@ class FormTest(unittest.TestCase):
                 self.assertEqual(scanform.documents_dir(), docs)
 
 
+    def test_closing_text(self):
+        self.assertEqual(scanform.closing_text("Saving PDF…"),
+                         "Saving PDF… Closing when the scan has ended.")
+        self.assertEqual(scanform.closing_text("", quitting=True),
+                         "Quitting when the scan has ended…")
+
     def test_saved_text(self):
         self.assertEqual(scanform.saved_text(1, "a.pdf"), "Saved 1 page as “a.pdf”")
         self.assertEqual(scanform.saved_text(3, "a.pdf"), "Saved 3 pages as “a.pdf”")

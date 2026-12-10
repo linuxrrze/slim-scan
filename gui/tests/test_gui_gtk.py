@@ -530,14 +530,78 @@ class GtkTest(unittest.TestCase):
                 window.cancel_event = None  # the scan ended
                 window.scan_ended()
                 self.assertTrue(quit_app.called, "quit after the scan ended")
-            # Closing the window without a tray works the same way.
+            # Closing the window without a tray works the same way, and says so.
             window.cancel_event = threading.Event()
+            window.set_progress("Scanned 2 pages")
             self.assertTrue(window._on_close(), "the window stays while scanning")
             self.assertTrue(window.close_when_done)
             self.assertTrue(window.cancel_event.is_set())
+            self.assertEqual(window.progress.get_text(), scanform.closing_text(
+                "Cancelling after the current page…"))
+            window.on_progress("saving", 2)  # later progress keeps the note
+            self.assertEqual(window.progress.get_text(), scanform.closing_text("Saving PDF…"))
             window.cancel_event = None
             window.scan_ended()
             self.assertTrue(window.closing, "the window closed after the scan")
+
+    def test_close_during_ocr_waits_and_says_so(self):
+        with FakeScanner(model="ES-580W", sheets=2) as fake:
+            _app, window, _out = self.start_app(fake)
+            window.cancel_event = threading.Event()
+            window.on_progress("ocr_page", 3)  # OCR cannot be cancelled
+            self.assertTrue(window._on_close())
+            self.assertFalse(window.cancel_event.is_set(), "the PDF is still written")
+            self.assertTrue(window.progress.get_text().endswith("Closing when the scan has ended."))
+            window.cancel_event = None
+            window.scan_ended()
+            self.assertTrue(window.closing)
+
+    def test_error_at_the_end_is_read_before_closing(self):
+        with FakeScanner(model="ES-580W", sheets=2) as fake:
+            _app, window, _out = self.start_app(fake)
+            window.cancel_event = threading.Event()
+            window.adding = None
+            self.assertTrue(window._on_close())
+            window._scan_failed(slim_scan.ScanError("cannot write the PDF"))
+            self.assertFalse(window.closing, "the error dialog keeps the window open")
+            dialog = window.get_visible_dialog()
+            self.assertIsNotNone(dialog)
+            frames = []  # libadwaita 1.5 ignores close() until it is open, see present()
+            dialog.add_tick_callback(lambda *_a: frames.append(1) or len(frames) < 3)
+            wait_for(lambda: len(frames) >= 3)
+            dialog.close()
+            wait_for(lambda: window.closing)
+
+    def test_no_review_after_closing_during_a_scan(self):
+        with FakeScanner(model="ES-580W", sheets=2) as fake:
+            _app, window, _out = self.start_app(fake)
+            window.set_visible(False)  # e.g. hidden in the status bar
+            window.close_when_done = True
+            window.start_review(threading.Event(), {"keep": None})
+            self.assertFalse(window.is_visible(), "the review does not pop up")
+            window.review = None
+            window.close_when_done = False
+            window.close()
+
+    def test_scanner_switched_during_a_scan_ends_add_pages(self):
+        switched = threading.Event()
+        scan_to_file = slim_scan.scan_to_file
+
+        def scan_after_switch(*args, **kwargs):
+            switched.wait(5)
+            return scan_to_file(*args, **kwargs)
+
+        with FakeScanner(model="ES-580W", sheets=1) as fake, \
+                mock.patch.object(slim_scan, "scan_to_file", scan_after_switch):
+            _app, window, _out = self.start_app(fake)
+            window.on_scan()
+            with mock.patch.object(window, "connect_scanner"):
+                window.apply_preferences(reconnect=True)  # e.g. another scanner chosen
+            switched.set()
+            wait_for(lambda: window.cancel_event is None)
+            self.assertIsNone(window.document, "Add Pages would use the other scanner")
+            self.assertFalse(window.add_button.get_parent().get_visible())
+            window.close()
 
     def test_text_recognition_shown_on_pages(self):
         with FakeScanner(model="ES-580W", sheets=2) as fake:

@@ -1669,11 +1669,14 @@ def run_check(service, caps, args):
     exposure settings, then the exact requested settings. Returns exit code."""
     sources = ["adf"] + (["duplex"] if caps["duplex"] else [])
     resolutions = caps["resolutions"] or [args.resolution]
-    if len(resolutions) > CHECK_MAX_DPI:  # a broken or hostile device must not
+    offered = len(resolutions)
+    if offered > CHECK_MAX_DPI:  # a broken or hostile device must not
         resolutions = resolutions[:CHECK_MAX_DPI]  # make --check send thousands of tickets
 
     print()
     print("Ticket validation (ValidateScanTicket, no paper is fed):")
+    if offered > CHECK_MAX_DPI:
+        print(f"  (only the first {CHECK_MAX_DPI} of {offered} resolutions are checked)")
     print(f"  {'source':<8}{'mode':<7}{'format':<10}{'dpi':>5}  result")
     try:
         for source in sources:
@@ -1788,8 +1791,10 @@ def tiff_tags(data):
             tag, typ, n = struct.unpack(order + "HHI", entry[:8])
             if typ not in TIFF_TYPES:
                 continue  # rationals, strings: not needed
-            if n > TIFF_MAX_VALUES:  # a crafted header must not make us
-                die("TIFF image data is out of range")  # unpack huge lists
+            if n > TIFF_MAX_VALUES:
+                # Never unpack huge lists. Metadata such as XMP can be this
+                # long; a tag the image needs is then missing and fails below.
+                continue
             size = struct.calcsize(TIFF_TYPES[typ]) * n
             if size > len(data):
                 die("TIFF image data is out of range")
