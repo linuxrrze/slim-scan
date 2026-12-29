@@ -118,6 +118,20 @@ jobs:
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          # Goes above the generated notes. deb-repos looks for releases every 3 hours.
+          NOTES: |
+            ## Install with apt
+
+            On Debian 13+ and Ubuntu 24.04+, [add the deb-repos apt repository](https://github.com/linuxrrze/slim-scan#install) once. Then:
+
+            ```sh
+            sudo apt update
+            sudo apt install slim-scan-gui   # the app and the command; or just slim-scan for the command
+            ```
+
+            You then get updates with your other packages. A new release appears there within a few hours.
+
+            Without the repository, download both .deb files below and run `sudo apt install ./slim-scan_*.deb ./slim-scan-gui_*.deb`.
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --title "Slim Scan ${GITHUB_REF_NAME#v}" --generate-notes *.deb
+            --title "Slim Scan ${GITHUB_REF_NAME#v}" --notes "$NOTES" --generate-notes *.deb
