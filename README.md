@@ -17,17 +17,26 @@ With WSD, only standard features are used. Everything model-dependent (resolutio
 
 ## Install
 
-On **Debian 13+ and Ubuntu 24.04+** (and derivatives such as Linux Mint 22), install from the project's apt repository. You then get updates with your other packages:
+On **Debian 13+ and Ubuntu 24.04+** (and derivatives such as Linux Mint 22), install from the [deb-repos](https://github.com/linuxrrze/deb-repos) apt repository (amd64, arm64 and riscv64). You then get updates with your other packages:
 
 ```sh
-sudo curl -fsSLo /usr/share/keyrings/slim-scan-archive-keyring.gpg \
-  https://linuxrrze.github.io/slim-scan/slim-scan-archive-keyring.gpg
-sudo curl -fsSLo /etc/apt/sources.list.d/slim-scan.sources \
-  https://linuxrrze.github.io/slim-scan/slim-scan.sources
+sudo install -d -m 0755 /etc/apt/keyrings
+sudo curl -fsSLo /etc/apt/keyrings/deb-repos.asc \
+  https://linuxrrze.github.io/deb-repos/deb-repos.asc
+sudo tee /etc/apt/sources.list.d/slim-scan.sources <<EOF
+Types: deb
+URIs: mirror+https://linuxrrze.github.io/deb-repos/slim-scan/mirrors.txt
+Suites: stable
+Components: main
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/deb-repos.asc
+EOF
 sudo apt update
 sudo apt install slim-scan        # the command only
 sudo apt install slim-scan-gui    # the desktop app, with the command
 ```
+
+Up to version 1.3.3, the packages came from a repository at `linuxrrze.github.io/slim-scan`. It gets no more updates. If you use it, run the commands above once: they replace its entry. Then remove its key: `sudo rm /usr/share/keyrings/slim-scan-archive-keyring.gpg`.
 
 There are two packages:
 
@@ -38,7 +47,7 @@ There are two packages:
 
 Add `sane-utils` for the [SANE](#sane) backend and `ocrmypdf` if you want to use it for OCR. On Debian 12 and Ubuntu 22.04 only `slim-scan` installs; their GTK is too old for the app.
 
-To remove it: `sudo apt remove slim-scan-gui slim-scan`. Your settings in `~/.config/slim-scan` are kept. To also remove the repository: `sudo rm /etc/apt/sources.list.d/slim-scan.sources /usr/share/keyrings/slim-scan-archive-keyring.gpg`.
+To remove it: `sudo apt remove slim-scan-gui slim-scan`. Your settings in `~/.config/slim-scan` are kept. To also remove the repository: `sudo rm /etc/apt/sources.list.d/slim-scan.sources`, and `sudo rm /etc/apt/keyrings/deb-repos.asc` if no other deb-repos repository uses the key.
 
 Each [release](https://github.com/linuxrrze/slim-scan/releases) also has the two .deb files, for `sudo apt install ./slim-scan_*.deb ./slim-scan-gui_*.deb` without the repository. Elsewhere, run `slim_scan.py` straight from the repository (it needs only Python 3), or install the app with [gui/install.sh](gui/README.md#install).
 

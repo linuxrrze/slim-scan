@@ -1,5 +1,5 @@
 # Static analysis with CodeQL: the Python code, and the workflows themselves
-# (publish-apt holds the signing key). Findings: Security → Code scanning.
+# (the release job can write to the repository). Findings: Security → Code scanning.
 name: CodeQL
 
 on:

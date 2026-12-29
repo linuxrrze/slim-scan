@@ -16,7 +16,7 @@ A CLI that scans every page from a scanner's document feeder into one PDF, plus 
 - `gui/slim_scan.py` is a **symlink** to the root `slim_scan.py`. Edit the root file only.
 - `gui/install.sh` installs for one user or the whole system; `--dist` builds a tarball.
 - `gui/data/`: the .desktop file, AppStream metainfo and icons. The app's own symbolic icons are `gui/data/icons/slim-scan-*-symbolic.svg`.
-- `debian/`: Debian packaging for `slim-scan` (CLI) and `slim-scan-gui`; `gen-changelog.sh` writes the ignored `debian/changelog` from `VERSION`, `publish-apt.sh` updates the apt repository. `.github/workflows/deb.yml` builds and tests them; a `vX.Y.Z` tag publishes a GitHub Release and the apt repository on GitHub Pages. See docs/NOTES.md.
+- `debian/`: Debian packaging for `slim-scan` (CLI) and `slim-scan-gui`; `gen-changelog.sh` writes the ignored `debian/changelog` from `VERSION`. `.github/workflows/deb.yml` builds and tests them; a `vX.Y.Z` tag publishes a GitHub Release, which the separate [deb-repos](https://github.com/linuxrrze/deb-repos) apt repository picks up. See docs/NOTES.md.
 - `nextcloud-plugin/` is ignored by git and is not part of this repository. Don't touch it.
 
 ## Rules

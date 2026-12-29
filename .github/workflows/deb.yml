@@ -1,6 +1,6 @@
 # Build the .deb packages on every push and pull request. A version tag (v1.2.3)
-# also publishes them: as a GitHub Release and in the apt repository on
-# GitHub Pages (https://linuxrrze.github.io/slim-scan/).
+# also publishes them as a GitHub Release. The apt repository picks them up
+# from there (https://github.com/linuxrrze/deb-repos).
 name: Debian packages
 
 on:
@@ -121,51 +121,3 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --title "Slim Scan ${GITHUB_REF_NAME#v}" --generate-notes *.deb
-
-  publish-apt:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: release
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    concurrency: gh-pages
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-        with:
-          name: debs
-          path: dist
-      - name: Install apt-ftparchive
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends apt-utils
-      - name: Import the signing key
-        env:
-          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
-        run: |
-          [ -n "$APT_SIGNING_KEY" ] || { echo "::error::secret APT_SIGNING_KEY is not set"; exit 1; }
-          printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --import
-      - name: Check out gh-pages
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          git init -q site
-          cd site
-          git config user.name "github-actions[bot]"
-          git config user.email "41898073+github-actions[bot]@users.noreply.github.com"
-          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          if git fetch -q --depth 1 origin gh-pages; then
-            git checkout -q -b gh-pages FETCH_HEAD
-          else
-            git checkout -q --orphan gh-pages
-          fi
-      - name: Update the repository
-        env:
-          APT_SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
-        run: debian/publish-apt.sh site dist/*.deb
-      - name: Push gh-pages
-        run: |
-          cd site
-          git add -A
-          git commit -q -m "Publish $GITHUB_REF_NAME"
-          git push -q origin gh-pages
